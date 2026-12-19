@@ -1,0 +1,376 @@
+
+name: EKS Terraform Infrastructure
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  CLUSTER_NAME: chandra
+  TF_VERSION: "1.17.3"
+  TF_WORKING_DIR: EKS-Terraform
+
+  # =========================================
+  # AWS SECRETS MANAGER - TERRAFORM VARIABLES
+  # =========================================
+  TF_VAR_google_client_id: ${{ secrets.GOOGLE_CLIENT_ID }}
+  TF_VAR_google_client_secret: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+  TF_VAR_google_callback_url: ${{ secrets.GOOGLE_CALLBACK_URL }}
+
+  TF_VAR_code_github_client_id: ${{ secrets.CODE_GITHUB_CLIENT_ID }}
+  TF_VAR_code_github_client_secret: ${{ secrets.CODE_GITHUB_CLIENT_SECRET }}
+  TF_VAR_code_github_callback_url: ${{ secrets.CODE_GITHUB_CALLBACK_URL }}
+
+  TF_VAR_mongodb_string: ${{ secrets.MONGODB_STRING }}
+  TF_VAR_jwt_secret: ${{ secrets.JWT_SECRET }}
+
+  TF_VAR_cloud_name: ${{ secrets.CLOUD_NAME }}
+  TF_VAR_cloudinary_client_key: ${{ secrets.CLOUDINARY_CLIENT_KEY }}
+  TF_VAR_cloudinary_api_secret: ${{ secrets.CLOUDINARY_API_SECRET }}
+
+  TF_VAR_email: ${{ secrets.EMAIL }}
+  TF_VAR_brevo_api_key: ${{ secrets.BREVO_API_KEY }}
+  TF_VAR_frontend_public_ip: ${{ secrets.FRONTEND_PUBLIC_IP }}
+
+
+jobs:
+
+  terraform:
+    name: Bootstrap AWS and Deploy EKS
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+
+      # =========================================
+      # 1. CHECKOUT REPOSITORY
+      # =========================================
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # =========================================
+      # 2. INSTALL TERRAFORM
+      # =========================================
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      # =========================================
+      # 3. CONFIGURE AWS CREDENTIALS
+      # =========================================
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # =========================================
+      # 4. VERIFY AWS IDENTITY
+      # =========================================
+      - name: Verify AWS Identity
+        run: |
+          echo "Checking AWS identity..."
+          aws sts get-caller-identity
+
+      # =========================================
+      # 5. GENERATE S3 BUCKET NAME
+      # =========================================
+      - name: Generate S3 Bucket Name
+        shell: bash
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity \
+            --query Account --output text)
+
+          REPO_NAME="${GITHUB_REPOSITORY##*/}"
+
+          REPO_NAME=$(echo "$REPO_NAME" \
+            | tr '[:upper:]' '[:lower:]' \
+            | tr -cd 'a-z0-9-')
+
+          REPO_NAME="${REPO_NAME:0:20}"
+
+          BUCKET_NAME="tfstate-${ACCOUNT_ID}-${AWS_REGION}-${REPO_NAME}"
+
+          echo "TF_STATE_BUCKET=$BUCKET_NAME" >> "$GITHUB_ENV"
+
+          echo "Terraform state bucket: $BUCKET_NAME"
+
+      # =========================================
+      # 6. CREATE S3 STATE BUCKET
+      # =========================================
+      - name: Create S3 State Bucket
+        shell: bash
+        run: |
+          if aws s3api head-bucket \
+            --bucket "$TF_STATE_BUCKET" 2>/dev/null; then
+
+            echo "S3 bucket already exists."
+
+          else
+
+            echo "Creating S3 bucket..."
+
+            if [ "$AWS_REGION" = "us-east-1" ]; then
+
+              aws s3api create-bucket \
+                --bucket "$TF_STATE_BUCKET" \
+                --region "$AWS_REGION"
+
+            else
+
+              aws s3api create-bucket \
+                --bucket "$TF_STATE_BUCKET" \
+                --region "$AWS_REGION" \
+                --create-bucket-configuration \
+                LocationConstraint="$AWS_REGION"
+
+            fi
+
+            echo "S3 bucket created."
+
+          fi
+
+      # =========================================
+      # 7. ENABLE S3 VERSIONING
+      # =========================================
+      - name: Enable S3 Versioning
+        run: |
+          aws s3api put-bucket-versioning \
+            --bucket "$TF_STATE_BUCKET" \
+            --versioning-configuration Status=Enabled
+
+      # =========================================
+      # 8. ENABLE S3 ENCRYPTION
+      # =========================================
+      - name: Enable S3 Encryption
+        run: |
+          aws s3api put-bucket-encryption \
+            --bucket "$TF_STATE_BUCKET" \
+            --server-side-encryption-configuration \
+            '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+
+      # =========================================
+      # 9. BLOCK PUBLIC ACCESS
+      # =========================================
+      - name: Block S3 Public Access
+        run: |
+          aws s3api put-public-access-block \
+            --bucket "$TF_STATE_BUCKET" \
+            --public-access-block-configuration \
+            BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+
+      # =========================================
+      # 10. TERRAFORM INIT
+      # =========================================
+      - name: Terraform Init
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          terraform init \
+            -input=false \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=eks/terraform.tfstate" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config="encrypt=true" \
+            -backend-config="use_lockfile=true"
+
+      # =========================================
+      # 11. TERRAFORM FORMAT
+      # =========================================
+      - name: Terraform Format
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          terraform fmt -check -recursive
+
+      # =========================================
+      # 12. TERRAFORM VALIDATE
+      # =========================================
+      - name: Terraform Validate
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          terraform validate
+
+      # =========================================
+      # 13. TERRAFORM PLAN
+      # =========================================
+      - name: Terraform Plan
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          terraform plan \
+            -input=false \
+            -lock-timeout=5m \
+            -out=tfplan
+
+      # =========================================
+      # 14. TERRAFORM APPLY
+      # =========================================
+      - name: Terraform Apply
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          terraform apply \
+            -input=false \
+            -lock-timeout=5m \
+            -auto-approve \
+            tfplan
+
+      # =========================================
+      # 15. VERIFY TERRAFORM STATE
+      # =========================================
+      - name: Verify Remote Terraform State
+        run: |
+          aws s3 ls "s3://$TF_STATE_BUCKET/eks/"
+
+          echo "Remote Terraform state verified."
+
+      # =========================================
+      # 16. WAIT FOR EKS CLUSTER
+      # =========================================
+      - name: Wait for EKS Cluster
+        run: |
+          echo "Waiting for EKS cluster to become active..."
+
+          aws eks wait cluster-active \
+            --name "$CLUSTER_NAME" \
+            --region "$AWS_REGION"
+
+          echo "EKS cluster is ACTIVE."
+
+      # =========================================
+      # 17. CONFIGURE KUBECONFIG
+      # =========================================
+      - name: Configure EKS Authentication
+        run: |
+          aws eks update-kubeconfig \
+            --name "$CLUSTER_NAME" \
+            --region "$AWS_REGION"
+
+          echo "Kubeconfig configured."
+
+      # =========================================
+      # 18. INSTALL KUBECTL
+      # =========================================
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: latest
+
+      # =========================================
+      # 19. VERIFY KUBERNETES ACCESS
+      # =========================================
+      - name: Verify Kubernetes Access
+        run: |
+          echo "Checking EKS cluster..."
+
+          kubectl cluster-info
+
+          echo "Checking worker nodes..."
+
+          kubectl get nodes -o wide
+
+          echo "Checking system pods..."
+
+          kubectl get pods -n kube-system
+
+      # =========================================
+      # 20. WAIT FOR WORKER NODES
+      # =========================================
+      - name: Wait for Worker Nodes
+        shell: bash
+        run: |
+          echo "Waiting for worker nodes to become Ready..."
+
+          for i in {1..30}; do
+
+            READY_NODES=$(kubectl get nodes \
+              --no-headers 2>/dev/null \
+              | awk '$2 == "Ready" {count++} END {print count+0}')
+
+            TOTAL_NODES=$(kubectl get nodes \
+              --no-headers 2>/dev/null | wc -l)
+
+            echo "Ready nodes: $READY_NODES / $TOTAL_NODES"
+
+            if [ "$TOTAL_NODES" -gt 0 ] && \
+               [ "$READY_NODES" -eq "$TOTAL_NODES" ]; then
+              echo "All worker nodes are Ready."
+              exit 0
+            fi
+
+            sleep 20
+
+          done
+
+          echo "ERROR: Worker nodes did not become Ready."
+          kubectl get nodes -o wide
+          exit 1
+
+      # =========================================
+      # 21. CREATE NAMESPACE AND SERVICE ACCOUNT
+      # =========================================
+      - name: Create Backend Namespace and ServiceAccount
+        run: |
+          kubectl apply -f k8/backend-yml/backend-service-account.yml
+
+          echo "Namespace:"
+          kubectl get namespace vidtrim
+
+          echo "ServiceAccount:"
+          kubectl get serviceaccount backend-sa -n vidtrim
+
+      
+
+      # =========================================
+      # 23. VERIFY POD IDENTITY ASSOCIATION
+      # =========================================
+      - name: Verify Pod Identity Association
+        run: |
+          aws eks list-pod-identity-associations \
+            --cluster-name "$CLUSTER_NAME" \
+            --region "$AWS_REGION"
+
+      # =========================================
+      # 24. VERIFY AWS SECRETS MANAGER
+      # =========================================
+      - name: Verify Backend Secrets Manager
+        run: |
+          aws secretsmanager describe-secret \
+            --secret-id chandra/backend/secrets \
+            --region "$AWS_REGION" \
+            --query '{Name:Name,ARN:ARN}' \
+            --output table
+
+          echo "Backend secret verified."
+
+      # =========================================
+      # 25. FINAL INFRASTRUCTURE STATUS
+      # =========================================
+      - name: Final Infrastructure Status
+        run: |
+          echo "=================================="
+          echo "EKS INFRASTRUCTURE DEPLOYMENT DONE"
+          echo "=================================="
+
+          echo "EKS Cluster:"
+          aws eks describe-cluster \
+            --name "$CLUSTER_NAME" \
+            --region "$AWS_REGION" \
+            --query 'cluster.status' \
+            --output text
+
+          echo "Worker Nodes:"
+          kubectl get nodes
+
+          echo "Namespace:"
+          kubectl get namespace vidtrim
+
+          echo "ServiceAccount:"
+          kubectl get sa backend-sa -n vidtrim
+
+          echo "=================================="
+          echo "DEPLOYMENT SUCCESSFUL"
+          echo "=================================="
