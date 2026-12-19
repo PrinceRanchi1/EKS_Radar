@@ -17,7 +17,7 @@ terraform {
 
 
 provider "aws" {
-  region = "us-east-1"
+  region = "ap-south-1"
 }
 
 
@@ -41,7 +41,7 @@ provider "helm" {
         "--cluster-name",
         aws_eks_cluster.eks.name,
         "--region",
-        "us-east-1"
+        "ap-south-1"
       ]
     }
   }
