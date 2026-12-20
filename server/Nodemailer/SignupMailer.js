@@ -11,7 +11,7 @@ const SignupMailer = async (email, randomName, randomPassword) => {
       {
         sender: {
           name: "VidTrim",
-          email: "chandrashekharsaini322@gmail.com",
+          email: "princeranchi1@gmail.com",
         },
         to: [{ email: email, name: randomName }],
         subject: "Welcome to VidTrim - Signup Successful!",
