@@ -20,7 +20,7 @@ spec:
 
       containers:
         - name: backend
-          image: 538573288964.dkr.ecr.us-east-1.amazonaws.com/vidtrim-backend:8cb52f62b5981e3bd5365f22780c84b43115be32
+          image: 749771281095.dkr.ecr.ap-south-1.amazonaws.com/vidtrim-backend:latest
           imagePullPolicy: Always
 
           ports:

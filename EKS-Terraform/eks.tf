@@ -4,11 +4,11 @@
 ############################
 
 variable "cluster_version" {
-  default = "1.35"
+  default = "1.36"
 }
 
 variable "aws_region" {
-  default = "us-east-1"
+  default = "ap-south-1"
 }
 
 ############################
@@ -44,7 +44,7 @@ resource "aws_internet_gateway" "igw" {
 resource "aws_subnet" "public1" {
   vpc_id                  = aws_vpc.eks_vpc.id
   cidr_block              = "10.0.1.0/24"
-  availability_zone       = "us-east-1a"
+  availability_zone       = "ap-south-1a"
   map_public_ip_on_launch = true
 
   tags = {
@@ -61,7 +61,7 @@ resource "aws_subnet" "public1" {
 resource "aws_subnet" "public2" {
   vpc_id                  = aws_vpc.eks_vpc.id
   cidr_block              = "10.0.2.0/24"
-  availability_zone       = "us-east-1b"
+  availability_zone       = "ap-south-1b"
   map_public_ip_on_launch = true
 
   tags = {
@@ -78,7 +78,7 @@ resource "aws_subnet" "public2" {
 resource "aws_subnet" "private1" {
   vpc_id            = aws_vpc.eks_vpc.id
   cidr_block        = "10.0.3.0/24"
-  availability_zone = "us-east-1a"
+  availability_zone = "ap-south-1a"
 
   tags = {
     Name = "eks-private-1"
@@ -94,7 +94,7 @@ resource "aws_subnet" "private1" {
 resource "aws_subnet" "private2" {
   vpc_id            = aws_vpc.eks_vpc.id
   cidr_block        = "10.0.4.0/24"
-  availability_zone = "us-east-1b"
+  availability_zone = "ap-south-1b"
 
   tags = {
     Name = "eks-private-2"
@@ -341,7 +341,7 @@ resource "aws_iam_role_policy_attachment" "ecr" {
 ###########################################################
 
 resource "aws_eks_cluster" "eks" {
-  name = "chandra"
+  name = "yamraj092"
 
   role_arn = aws_iam_role.cluster_role.arn
 
@@ -365,7 +365,7 @@ resource "aws_eks_cluster" "eks" {
   ]
 
   tags = {
-    Name        = "chandra"
+    Name        = "Yamraj"
     Environment = "dev"
     Project     = "eks-project"
   }
@@ -382,7 +382,7 @@ data "aws_ami" "ubuntu_eks" {
   filter {
     name = "name"
     values = [
-      "ubuntu-eks/k8s_1.35/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"
+      "ubuntu-eks/k8s_1.36/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"
     ]
   }
 
@@ -403,16 +403,16 @@ data "aws_ami" "ubuntu_eks" {
 
 resource "aws_launch_template" "eks_node_template" {
 
-  name = "chandra-eks-ubuntu-template"
+  name = "eks-ubuntu-template"
 
   image_id      = data.aws_ami.ubuntu_eks.id
-  instance_type = "t3.medium"
+  instance_type = "c7i-flex.large"
 
   block_device_mappings {
     device_name = "/dev/sda1"
 
     ebs {
-      volume_size           = 50
+      volume_size           = 30
       volume_type           = "gp3"
       encrypted             = true
       delete_on_termination = true
@@ -424,7 +424,7 @@ resource "aws_launch_template" "eks_node_template" {
 set -euxo pipefail
 
 # Join Ubuntu EKS worker to cluster
-/etc/eks/bootstrap.sh chandra
+/etc/eks/bootstrap.sh yamraj092
 EOF
   )
 
@@ -432,14 +432,14 @@ EOF
     resource_type = "instance"
 
     tags = {
-      Name        = "chandra-ubuntu-worker"
+      Name        = "ubuntu-worker"
       Environment = "dev"
       Project     = "eks-project"
     }
   }
 
   tags = {
-    Name = "chandra-eks-ubuntu-template"
+    Name = "eks-ubuntu"
   }
 }
 
@@ -465,7 +465,7 @@ resource "aws_eks_node_group" "node_group" {
 
   scaling_config {
     desired_size = 2
-    max_size     = 6
+    max_size     = 3
     min_size     = 1
   }
 
@@ -479,7 +479,7 @@ resource "aws_eks_node_group" "node_group" {
     Name        = "eks-node"
     Environment = "dev"
     Project     = "eks-project"
-    Owner       = "chandraops"
+    Owner       = "Yamraj"
   }
 }
 
@@ -640,116 +640,3 @@ resource "aws_eks_addon" "ebs_csi" {
 }
 
 ###########################################################
-# IAM ROLE FOR ADMIN EC2
-###########################################################
-
-resource "aws_iam_role" "eks_admin_role" {
-  name = "eks-admin-ec2-role"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-
-    Statement = [
-      {
-        Effect = "Allow"
-
-        Principal = {
-          Service = "ec2.amazonaws.com"
-        }
-
-        Action = "sts:AssumeRole"
-      }
-    ]
-  })
-
-  tags = {
-    Name = "eks-admin-ec2-role"
-  }
-}
-
-###########################################################
-# EKS ADMIN POLICY
-###########################################################
-
-resource "aws_iam_role_policy_attachment" "eks_admin_policy" {
-  role = aws_iam_role.eks_admin_role.name
-
-  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
-}
-
-###########################################################
-# EKS DESCRIBE POLICY
-###########################################################
-
-resource "aws_iam_role_policy" "eks_describe" {
-  name = "eks-describe"
-
-  role = aws_iam_role.eks_admin_role.id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-
-    Statement = [
-      {
-        Effect = "Allow"
-
-        Action = [
-          "eks:DescribeCluster",
-          "eks:ListClusters",
-          "eks:AccessKubernetesApi"
-        ]
-
-        Resource = "*"
-      }
-    ]
-  })
-}
-
-###########################################################
-# EC2 INSTANCE PROFILE
-###########################################################
-
-resource "aws_iam_instance_profile" "eks_admin_profile" {
-  name = "eks-admin-ec2-profile"
-
-  role = aws_iam_role.eks_admin_role.name
-}
-
-###########################################################
-# EKS ACCESS ENTRY FOR ADMIN EC2
-###########################################################
-
-resource "aws_eks_access_entry" "eks_admin" {
-  cluster_name = aws_eks_cluster.eks.name
-
-  principal_arn = aws_iam_role.eks_admin_role.arn
-
-  type = "STANDARD"
-
-  depends_on = [
-    aws_eks_cluster.eks
-  ]
-}
-
-###########################################################
-# EKS ADMIN ACCESS POLICY
-###########################################################
-
-resource "aws_eks_access_policy_association" "eks_admin" {
-  cluster_name = aws_eks_cluster.eks.name
-
-  principal_arn = aws_iam_role.eks_admin_role.arn
-
-  policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
-
-  access_scope {
-    type = "cluster"
-  }
-
-  depends_on = [
-    aws_eks_access_entry.eks_admin
-  ]
-}
-
-
-

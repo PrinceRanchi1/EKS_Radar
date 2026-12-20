@@ -1,0 +1,19 @@
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+**/terraform.tfvars
+**/terraform.tfvars.*
+**/terraform-plan.txt
+**/crash.log
+**/crash.*.log
+
+# Node.js
+**/node_modules/
+**/dist/
+
+# Environment files and credentials
+**/.env
+**/.env.*
+

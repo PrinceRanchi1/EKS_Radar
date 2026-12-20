@@ -7,7 +7,7 @@ spec:
   project: default
 
   source:
-    repoURL: https://github.com/ChandraShekharSaini/project.git
+    repoURL: https://github.com/PrinceRanchi1/EKS_Radar.git
     targetRevision: main
     path: k8/frontend-yml
 
